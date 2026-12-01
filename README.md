@@ -1,5 +1,7 @@
 # Papertrader
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/sa-augran-papertrader-7pzwth?v=c9f71db541cfc25e675a88afc54615f9)](https://m8ven.ai/mcp/sa-augran-papertrader-7pzwth?s=readme)
+
 **给 AI 伙伴一笔模拟资金，观察它如何判断、经营与积累经验。**
 
 Papertrader 是一个面向个人 Agent 与 AI 伙伴的 A 股模拟交易环境。它为你已有的 AI 提供一个长期账户，让它跟随真实交易日查看行情，在交易纪律内自主选择买入、卖出或观望。你可以通过本地网页查看持仓、追踪决策，并观察交易经历如何影响后续的策略选择。
