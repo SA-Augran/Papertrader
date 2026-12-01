@@ -26,47 +26,56 @@ def request(path, data=None):
 def create_server():
     try:
         from mcp.server.fastmcp import FastMCP
+        from mcp.types import ToolAnnotations
     except ImportError:
         raise SystemExit("Install the optional MCP extra with Python 3.11+: pip install '.[mcp]'")
     server = FastMCP("papertrader")
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
     def account_state() -> dict:
         """Read your paper account, data freshness, positions and verified learning."""
         return request("/api/state")
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
     def decision_context() -> dict:
-        """Get today's persistent task and authorized opportunities. The daily window must be open."""
+        """Get or create today's persistent task and authorized opportunities. Repeated calls reuse it."""
         return request("/api/context")
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
     def submit_decision(task_id: str, action: str, code: str, weight: float, reason: str) -> dict:
         """Submit buy/sell/hold once for a task. Repeat an identical proposal safely after disconnect."""
         return request("/api/submit", {"task_id": task_id, "proposal": {
             "action": action, "code": code, "weight": weight, "reason": reason}})
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
     def events_since(cursor: int = 0) -> dict:
         """Read finalized decisions and settlement feedback. Acknowledge each ID only after memory storage."""
         return request("/api/events?since=" + str(cursor))
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
     def record_commitment(code: str, quote: str, through: str = "") -> dict:
-        """Explicitly promise to wait on a watched symbol. Dates use YYYY-MM-DD."""
+        """Append a promise to wait on a watched symbol. Repeats create new records. Dates use YYYY-MM-DD."""
         return request("/api/commitment", {"code": code, "quote": quote, "through": through or None})
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
     def revise_commitment(commitment_id: int, reason: str) -> dict:
-        """Keep the original promise and record an explicit reason for revising it."""
+        """Revise an active promise, retaining its original quote and reason. Already revised IDs are rejected."""
         return request("/api/revise", {"id": commitment_id, "reason": reason})
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
     def submit_observation(text: str, source: str) -> dict:
-        """Share sourced background, remembered only from the receipt time. Never overrides trading gates."""
+        """Append sourced background from its receipt time. Repeats add events. Never overrides trading gates."""
         return request("/api/observation", {"text": text, "source": source})
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
     def recheck_decision(decision_id: int, ignore_commitment: bool = False) -> dict:
         """Recheck a recorded gate snapshot. This does not simulate hypothetical profit."""
         return request("/api/recheck", {"decision_id": decision_id, "ignore_commitment": ignore_commitment})

@@ -109,6 +109,8 @@ python -m papertrader serve --mode model --data-dir ./account
 
 账户访问令牌保存在本地账户数据库。浏览器仅在当前会话保存令牌。数据目录和模型配置均不应提交到 Git。
 
+本地存储、账户认证、可选外部请求和数据删除方式见 [隐私与数据使用说明](PRIVACY.md)。
+
 ## 验证与打包
 
 ```sh
