@@ -16,6 +16,6 @@ from .sim import Simulator
 from . import analytics
 from . import strategy
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 __all__ = ["Simulator", "Ledger", "Brain", "market", "analytics", "strategy",
            "load_persona", "list_characters"]
