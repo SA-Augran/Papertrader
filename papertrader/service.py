@@ -17,6 +17,7 @@ from urllib.parse import urlparse, parse_qs
 from . import market
 from .brain import Brain
 from .sim import Simulator
+from . import decision_review as DR
 
 TZ = timezone(timedelta(hours=8))
 LOG = logging.getLogger(__name__)
@@ -159,6 +160,8 @@ class AccountService:
             policy = self.sim.brain.strategy_policy(self.sim.market, date)
             policy.update(execution=self.sim.execution, fee_bps=self.sim.fee_bps)
             observation = self.sim.brain.decision_snapshot(self.sim.market, date)
+            observation["decision_review"] = self.sim.brain.review_context(
+                self.sim.market, date, observation, policy)
             backgrounds = conn.execute(
                 "SELECT data FROM service_events WHERE kind='observation' AND date<=? "
                 "AND date>=? ORDER BY id DESC LIMIT 6",
@@ -194,7 +197,11 @@ class AccountService:
         if not isfinite(weight):
             raise ServiceError("weight must be finite", 400)
         # Keep the proposed weight intact so the shared gate can reject it.
-        return {"action": action, "code": code, "weight": weight, "reason": reason.strip()}
+        proposal = {"action": action, "code": code, "weight": weight, "reason": reason.strip()}
+        for field in ("name", "review_plan"):
+            if field in data:
+                proposal[field] = data[field]
+        return proposal
 
     def submit(self, task_id, data, *, source="external"):
         if not isinstance(task_id, str):
@@ -207,11 +214,23 @@ class AccountService:
             if not row:
                 raise ServiceError("Unknown task", 404)
             task = json.loads(row[0])
+            review = task["observation"].get("decision_review")
+            if review:
+                internal_review = data.get("_decision_review") if source != "external" else None
+                if isinstance(internal_review, dict):
+                    proposal["review_plan"] = internal_review["plan"]
+                proposal = DR.finish_review(proposal, review)
+                if isinstance(internal_review, dict):
+                    proposal["_decision_review"] = internal_review
             existing = self.sim.led.decision_on(task["date"])
             if existing:
                 keys = ("action", "code", "weight", "reason")
                 if any(existing["proposal"].get(k) != proposal[k] for k in keys):
                     raise ServiceError("This task already has a different decision")
+                stored_review = existing["proposal"].get("_decision_review")
+                if stored_review and proposal.get("_decision_review"):
+                    if stored_review["plan"] != proposal["_decision_review"]["plan"]:
+                        raise ServiceError("This task already has a different review plan")
                 # A staged order with no outcome is resumed after an interrupted execution.
                 if existing["outcome"] is None:
                     self.sim._finish_day(existing, None, None, True)

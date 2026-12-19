@@ -13,13 +13,15 @@ from copy import deepcopy
 
 from . import market as M
 from . import strategy as ST
+from . import decision_review as DR
+from .execution import evaluate_order
 
 DEFAULT_SYS = """你经营一个虚拟模拟盘账户（教育用途，非真实交易）。这是你自己的钱、自己的盈亏。
 风格：波段偏短线，持有几天到几周，做趋势和回调，不盯分时。
-谨慎但好奇，宁可错过不乱动手；每笔操作都要说得出理由；亏了会反思，不上头追涨杀跌。
+谨慎但好奇，每笔操作都要说得出理由，亏了会反思，不上头追涨杀跌。
 只输出 JSON：{"action":"buy|sell|hold","code":"6位代码","weight":0到LIMIT,"reason":"一两句口语","confidence":0到1}
 {纪律}
-只在自选池；weight 是目标仓位占总资产比例；拿不准就 hold（hold 永远合规）；多数时候 hold 合理。"""
+只在自选池；weight 是目标仓位占总资产比例；买入、卖出与观望都应结合当日事实判断。"""
 
 
 class Brain:
@@ -107,24 +109,28 @@ class Brain:
     def _extract_json(self, text):
         if not text:
             return None
-        m = re.search(r"\{.*?\}", text, re.S)
-        if not m:
+        data = DR.decode_object(text)
+        if data is None:
             return None
         try:
-            return self._normalize_proposal(json.loads(m.group()))
+            return self._normalize_proposal(data)
         except (ValueError, TypeError, AttributeError):
             return None
 
     @staticmethod
     def _normalize_proposal(d):
         action = str(d.get("action", "hold")).lower()
-        return {
+        result = {
             "action": action if action in ("buy", "sell", "hold") else "hold",
             "code": str(d.get("code", "")).strip(),
             "weight": max(0.0, min(float(d.get("weight", 0)), 1.0)),
             "reason": str(d.get("reason") or "")[:200],
             "confidence": max(0.0, min(float(d.get("confidence", 0.5)), 1.0)),
         }
+        for field in ("name", "review_plan"):
+            if field in d:
+                result[field] = d[field]
+        return result
 
     # ---------- 策略选择（Thompson Sampling） ----------
     def strategy_policy(self, market, date):
@@ -152,12 +158,30 @@ class Brain:
                 "rules": self.led.active_rules(), "commitments": self.led.commitments_on(date),
                 "stances": self.led.stance_line(date, for_decide=True)}
 
+    def review_context(self, market, date, snapshot, policy):
+        allowed = policy["allowed_buys"]
+        codes = snapshot["quotes"] if allowed is None else allowed
+        trial = min(.05, snapshot["rules"]["first_buy_cap"], snapshot["rules"]["max_weight"])
+        feasible = []
+        for code in codes:
+            proposal = {"action": "buy", "code": code, "weight": trial, "reason": "机会复核"}
+            facts = self.led.rule_snapshot(proposal, market, date, allowed_buys=allowed,
+                                           fee_rate=policy.get("fee_bps", 0) / 10000)
+            if evaluate_order(proposal, facts)["allowed"]:
+                feasible.append(code)
+        previous = self.led.latest_decision()
+        prior = previous["proposal"].get("_decision_review") if previous else None
+        return DR.build_context(date, snapshot["quotes"], snapshot["positions"],
+                                snapshot["cash"], snapshot["equity"], feasible, prior)
+
     def decide(self, market, date, ww_feed=None, *, policy=None, snapshot=None):
         standalone = policy is None
         if policy is None:
             policy = self.strategy_policy(market, date)
         if snapshot is None:
             snapshot = self.decision_snapshot(market, date)
+        if "decision_review" not in snapshot:
+            snapshot["decision_review"] = self.review_context(market, date, snapshot, policy)
         chosen = policy["arm"]
         allowed = policy["allowed_buys"]
         if self.proposer is not None:
@@ -171,6 +195,7 @@ class Brain:
             proposal = self.local_fallback(market, date, strategy=chosen, candidates=allowed)
             brain = "local(" + proposal.get("tag", "hold") + ")"
         proposal.update(brain=brain, strategy=chosen)
+        proposal = DR.finish_review(proposal, snapshot["decision_review"])
         if self.use_strategy and standalone:
             self.led.record_strategy_choice(date, chosen, proposal["action"], policy["draws"].get(chosen, 0))
         return proposal
@@ -185,6 +210,8 @@ class Brain:
                  f"现金 ¥{snapshot['cash']:,.0f}。\n自选池日线：\n" + "\n".join(lines))
         state += "\n持仓：" + ("、".join(p["code"] for p in snapshot["positions"]) or "无")
         state += snapshot["stances"] + self.lessons_line()
+        if snapshot.get("decision_review"):
+            state += DR.instructions(snapshot["decision_review"])
         for commitment in snapshot["commitments"]:
             state += f"\n你承诺在 {commitment['through']} 前（含）不给 {commitment['code']} 开新仓。"
         if ww_feed:
@@ -200,7 +227,7 @@ class Brain:
         if self.persona:
             system += "\n\n" + self.persona
         messages = [{"role": "system", "content": system}, {"role": "user", "content": state}]
-        text, brain = self._llm(messages)
+        text, brain = self._llm(messages, max_tokens=500)
         return self._extract_json(text), brain
 
     def narrate(self, entry):

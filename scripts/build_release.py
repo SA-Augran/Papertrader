@@ -7,7 +7,7 @@ import re
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 SINGLE = ("README.md", "LICENSE", "pyproject.toml", ".env.example", "SECURITY.md", "PRIVACY.md",
           "docs/接入说明.md",
           "scripts/build_release.py", "scripts/evaluate.py", "scripts/experiment.py", "scripts/prepare_demo.py",
